@@ -1,0 +1,90 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TransactionType {
+  DEPOSIT
+  WITHDRAWAL
+  TRANSFER
+}
+
+enum TransactionStatus {
+  COMPLETED
+}
+
+enum EntryDirection {
+  DEBIT
+  CREDIT
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  wallets      Wallet[]
+  transactions Transaction[]
+}
+
+model Wallet {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  currency  String   @default("INR") @db.VarChar(3)
+  balance   BigInt   @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user                 User          @relation(fields: [userId], references: [id])
+  outgoingTransactions Transaction[] @relation("TransactionSource")
+  incomingTransactions Transaction[] @relation("TransactionDestination")
+  ledgerEntries        LedgerEntry[]
+
+  @@index([userId])
+}
+
+model Transaction {
+  id                  String            @id @default(uuid()) @db.Uuid
+  userId              String            @db.Uuid
+  type                TransactionType
+  status              TransactionStatus @default(COMPLETED)
+  amount              BigInt
+  currency            String            @default("INR") @db.VarChar(3)
+  sourceWalletId      String?           @db.Uuid
+  destinationWalletId String?           @db.Uuid
+  idempotencyKey      String            @db.VarChar(128)
+  requestHash         String            @db.VarChar(64)
+  createdAt           DateTime          @default(now())
+
+  user        User          @relation(fields: [userId], references: [id])
+  source      Wallet?       @relation("TransactionSource", fields: [sourceWalletId], references: [id])
+  destination Wallet?       @relation("TransactionDestination", fields: [destinationWalletId], references: [id])
+  entries     LedgerEntry[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([createdAt])
+  @@index([sourceWalletId, createdAt])
+  @@index([destinationWalletId, createdAt])
+}
+
+model LedgerEntry {
+  id            String         @id @default(uuid()) @db.Uuid
+  transactionId String         @db.Uuid
+  walletId      String?        @db.Uuid
+  accountCode   String         @db.VarChar(64)
+  direction     EntryDirection
+  amount        BigInt
+  createdAt     DateTime       @default(now())
+
+  transaction Transaction @relation(fields: [transactionId], references: [id])
+  wallet      Wallet?     @relation(fields: [walletId], references: [id])
+
+  @@index([transactionId])
+  @@index([walletId, createdAt])
+}
