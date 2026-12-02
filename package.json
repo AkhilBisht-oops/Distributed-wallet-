@@ -4,8 +4,13 @@
   "main": "index.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "dev:worker": "tsx watch src/worker.ts",
     "build": "tsc",
     "start": "node dist/server.js",
+    "worker": "node dist/worker.js",
+    "reconcile": "tsx src/scripts/reconcile.ts",
+    "db:generate": "prisma generate --schema prisma/coordinator/schema.prisma && prisma generate --schema prisma/shard/schema.prisma",
+    "db:migrate": "node scripts/migrate-all.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -27,6 +32,7 @@
     "bcryptjs": "^3.0.3",
     "dotenv": "^18.0.7",
     "fastify": "^5.12.5",
+    "ioredis": "^6.1.0",
     "pino": "^10.4.0",
     "zod": "^4.6.6"
   }

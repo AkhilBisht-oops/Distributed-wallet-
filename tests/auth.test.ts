@@ -1,18 +1,18 @@
-
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
-import { buildApp } from "../src/app.js";
+import { createTestContext } from "./helpers/test-cluster.js";
 
-const prisma = new PrismaClient();
-
-const app = buildApp(
-  prisma,
-  "test-only-secret-with-at-least-32-bytes",
-);
+const { cluster, redis, app } = createTestContext();
 
 let email = "";
-
 const password = "WalletPass123!";
 
 async function registerUser() {
@@ -25,7 +25,8 @@ async function registerUser() {
 
 describe("Authentication API", () => {
   beforeAll(async () => {
-    await prisma.$connect();
+    await cluster.connectAll();
+    await redis.connect().catch(() => {});
     await app.ready();
   });
 
@@ -34,14 +35,15 @@ describe("Authentication API", () => {
   });
 
   afterEach(async () => {
-    await prisma.user.deleteMany({
+    await cluster.coord.user.deleteMany({
       where: { email },
     });
   });
 
   afterAll(async () => {
     await app.close();
-    await prisma.$disconnect();
+    await redis.disconnect();
+    await cluster.disconnectAll();
   });
 
   it("registers a user without exposing the password hash", async () => {

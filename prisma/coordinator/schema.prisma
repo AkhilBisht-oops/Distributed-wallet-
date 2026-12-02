@@ -1,0 +1,152 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../node_modules/@prisma/coordinator-client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("COORD_DATABASE_URL")
+}
+
+enum SagaStatus {
+  INITIATED
+  DEBIT_RESERVED
+  CREDIT_PENDING
+  CREDIT_CONFIRMED
+  COMPLETED
+  COMPENSATING
+  COMPENSATED
+  FAILED
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  idempotencyRecords IdempotencyRecord[]
+  sagas              TransferSaga[]
+}
+
+model IdempotencyRecord {
+  id              String            @id @default(uuid()) @db.Uuid
+  userId          String            @db.Uuid
+  idempotencyKey  String            @db.VarChar(128)
+  requestHash     String            @db.VarChar(64)
+  operationType   String            @db.VarChar(32)
+  transactionId   String            @unique @db.Uuid
+  shardId         String            @db.VarChar(64)
+  isCrossShard    Boolean           @default(false)
+  status          IdempotencyStatus @default(IN_PROGRESS)
+  httpStatus      Int?
+  responsePayload Json?
+  leaseExpiresAt  DateTime
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, idempotencyKey])
+  @@index([status, leaseExpiresAt])
+}
+
+model TransferSaga {
+  id                  String     @id @default(uuid()) @db.Uuid
+  userId              String     @db.Uuid
+  idempotencyKey      String     @db.VarChar(128)
+  requestHash         String     @db.VarChar(64)
+  sourceWalletId      String     @db.Uuid
+  destinationWalletId String     @db.Uuid
+  sourceShard         String     @db.VarChar(64)
+  destinationShard    String     @db.VarChar(64)
+  amount              BigInt
+  currency            String     @default("INR") @db.VarChar(3)
+  status              SagaStatus @default(INITIATED)
+  sourceReserveTxId   String?    @db.Uuid
+  destinationCreditTxId String?  @db.Uuid
+  sourceSettleTxId    String?    @db.Uuid
+  compensationTxId    String?    @db.Uuid
+  retryCount          Int        @default(0)
+  maxRetries          Int        @default(5)
+  nextRetryAt         DateTime   @default(now())
+  lockedUntil         DateTime?
+  lastError           String?
+  version             Int        @default(1)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+  completedAt         DateTime?
+
+  user  User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  steps SagaStepLog[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([status, nextRetryAt])
+  @@index([sourceWalletId, createdAt])
+  @@index([destinationWalletId, createdAt])
+}
+
+model SagaStepLog {
+  id         String      @id @default(uuid()) @db.Uuid
+  sagaId     String      @db.Uuid
+  fromStatus SagaStatus?
+  toStatus   SagaStatus
+  detail     String?
+  createdAt  DateTime    @default(now())
+
+  saga TransferSaga @relation(fields: [sagaId], references: [id], onDelete: Cascade)
+
+  @@index([sagaId, createdAt])
+}
+
+model OutboxEvent {
+  id            String       @id @default(uuid()) @db.Uuid
+  aggregateType String       @db.VarChar(64)
+  aggregateId   String       @db.Uuid
+  eventType     String       @db.VarChar(64)
+  sequence      Int          @default(1)
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  nextAttemptAt DateTime     @default(now())
+  publishedAt   DateTime?
+  lastError     String?
+  createdAt     DateTime     @default(now())
+
+  @@index([status, nextAttemptAt])
+  @@index([aggregateId, createdAt])
+}
+
+model ProcessedEvent {
+  consumerName String   @db.VarChar(64)
+  eventId      String   @db.Uuid
+  aggregateId  String   @db.Uuid
+  eventType    String   @db.VarChar(64)
+  sequence     Int      @default(1)
+  processedAt  DateTime @default(now())
+
+  @@id([consumerName, eventId])
+  @@index([aggregateId, processedAt])
+}
+
+model TransferProjection {
+  sagaId       String   @id @db.Uuid
+  lastSequence Int      @default(0)
+  lastStatus   String   @db.VarChar(32)
+  amount       BigInt
+  eventCount   Int      @default(0)
+  updatedAt    DateTime @updatedAt
+}
